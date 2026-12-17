@@ -144,17 +144,30 @@ try{loadVoices();speechSynthesis.onvoiceschanged=()=>{loadVoices();if(S.tab==='a
 function pickVoice(l){const vs=voices.filter(v=>v.lang&&v.lang.toLowerCase().startsWith(LANG[l].tts));if(S.voice[l]){const v=vs.find(v=>v.name===S.voice[l]);if(v)return v}
   const pref=l==='en'?['Samantha','Google US English','Microsoft Aria','Microsoft Jenny','Alex']:['Anna','Google Deutsch','Microsoft Katja','Microsoft Conrad'];
   for(const p of pref){const v=vs.find(v=>v.name.includes(p));if(v)return v}return vs.find(v=>v.lang===LANG[l].code)||vs[0]}
-function say(text,l,rate,onend){try{const u=new SpeechSynthesisUtterance(text);u.lang=LANG[l].code;const v=pickVoice(l);if(v)u.voice=v;u.rate=rate||S.rate;if(onend){u.onend=onend;u.onerror=onend}speechSynthesis.speak(u)}catch(e){toast('Este navegador não tem voz disponível');if(onend)onend()}}
-function stop(){try{speechSynthesis.cancel()}catch(e){}player.on=false}
+let unlocked=false;
+function unlock(){if(unlocked)return;try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u);unlocked=true}catch(e){}}
+let gen=0;
+function say(text,l,rate,onend){
+  let done=false;const fin=()=>{if(done)return;done=true;clearTimeout(wd);if(onend)onend()};
+  const r=rate||S.rate;
+  const wd=setTimeout(fin,Math.max(4000,text.length*160/r+2500));
+  try{
+    const u=new SpeechSynthesisUtterance(text);u.lang=LANG[l].code;u.rate=r;u.volume=1;
+    if(S.voice[l]){const v=voices.find(v=>v.name===S.voice[l]);if(v)u.voice=v}
+    u.onend=fin;u.onerror=fin;
+    speechSynthesis.resume();speechSynthesis.speak(u);
+  }catch(e){toast('Este navegador não tem voz disponível');fin()}
+}
+function stop(){player.on=false;gen++;try{if(speechSynthesis.speaking||speechSynthesis.pending)speechSynthesis.cancel()}catch(e){}}
 const player={on:false};
 function playList(list,l,boxId){
-  stop();player.on=true;let i=0,r=0;const reps=S.repeat;
+  stop();unlock();player.on=true;const my=gen;let i=0,r=0;const reps=S.repeat;
   const box=document.getElementById(boxId);
   const mark=()=>{if(!box)return;box.querySelectorAll('.ph').forEach((e,k)=>e.classList.toggle('cur',k===i))};
-  const next=()=>{if(!player.on)return;if(i>=list.length){player.on=false;mark();i=-1;mark();toast('Fim. Repita mais uma vez se quiser.');return}
+  const next=()=>{if(!player.on||my!==gen)return;if(i>=list.length){player.on=false;mark();i=-1;mark();toast('Fim. Repita mais uma vez se quiser.');return}
     mark();const txt=list[i];
-    say(txt,l,null,()=>{if(!player.on)return;const wait=Math.max(1800,txt.length*95/S.rate);setTimeout(()=>{r++;if(r>=reps){r=0;i++}next()},wait)})};
-  next();
+    say(txt,l,null,()=>{if(!player.on||my!==gen)return;const wait=Math.max(1800,txt.length*95/S.rate);setTimeout(()=>{r++;if(r>=reps){r=0;i++}next()},wait)})};
+  setTimeout(next,150);
 }
 
 /* ---------- utilidades ---------- */
@@ -194,11 +207,11 @@ const HOW_NOTE='<div class="how"><b>Como treinar no caderno</b><ol><li><b>Ouça<
 function body(l,d,s){
   const nb=notebook(l,d);
   switch(s.type){
-  case 'listen':return '<p class="mute">Toque em "Tocar tudo". Cada frase toca '+S.repeat+'x com uma pausa para você repetir junto (shadowing). Imite a melodia, não só as palavras.</p>'+speedCtl()+'<div class="gap"></div><div class="row"><button class="btn p" data-play="listen">▶ Tocar tudo</button><button class="btn" data-stop>■ Parar</button></div><div class="gap"></div>'+phraseList(nb.p,l,'pl-listen',true);
+  case 'listen':return '<p class="mute">Toque em "Tocar tudo". Cada frase toca '+S.repeat+'x com uma pausa para você repetir junto (shadowing). Imite a melodia, não só as palavras.</p><p class="mute">Sem som? No iPhone, tire do modo silencioso (chave lateral) e aumente o volume.</p>'+speedCtl()+'<div class="gap"></div><div class="row"><button class="btn p" data-play="listen">▶ Tocar tudo</button><button class="btn" data-stop>■ Parar</button></div><div class="gap"></div>'+phraseList(nb.p,l,'pl-listen',true);
   case 'note':return HOW_NOTE+'<h2>'+esc(nb.t)+'</h2>'+phraseList(nb.p,l,'pl-note',true);
   case 'new':return '<p class="mute">Veja a palavra, diga o significado, toque para virar. "Errei" faz o cartão voltar daqui a pouco. Depois de vistas, as palavras entram na revisão dos próximos dias.</p><div id="sess-new"><button class="btn p" data-sess="new">Começar palavras novas</button></div>';
   case 'rev':{const n=dueList(l).length;return '<p class="mute">'+n+' cartões para revisar hoje. Acertou: o cartão volta em 1, 2, 4, 8, 16... dias. Errou: volta hoje.</p><div id="sess-rev"><button class="btn p" data-sess="rev">'+(n?'Começar revisão':'Nada para revisar: marcar como feito')+'</button></div>'}
-  case 'recall':{if(d<2)return '<p class="mute">No dia 1 não há frases de ontem. Marque como feito.</p>';const y=notebook(l,d-1).p;return '<p class="mute">Leia o português, diga a frase em '+LANG[l].name.toLowerCase()+' em voz alta e só então toque para conferir.</p><div>'+y.map((p,k)=>'<div class="ph"><span class="n">'+(k+1)+'</span><div class="x"><div class="pt" style="font-size:16px;color:var(--ink)">'+esc(p[1])+'</div><div class="rv" style="display:none">'+esc(p[0])+'</div></div><button class="say" data-reveal>👁</button></div>').join('')+'</div>'}
+  case 'recall':{if(d<2)return '<p class="mute">No dia 1 não há frases de ontem. Marque como feito.</p>';const y=notebook(l,d-1).p;return '<p class="mute">Leia o português, diga a frase em inglês em voz alta e só então toque para conferir.</p><div>'+y.map((p,k)=>'<div class="ph"><span class="n">'+(k+1)+'</span><div class="x"><div class="pt" style="font-size:16px;color:var(--ink)">'+esc(p[1])+'</div><div class="rv" style="display:none">'+esc(p[0])+'</div></div><button class="say" data-reveal>👁</button></div>').join('')+'</div>'}
   case 'talk':{const theme=l==='en'?(d<=15?D.enP[d-1].t:EN_THEMES[(d-1)%EN_THEMES.length]):'apresentação básica e as frases do dia';
     const sample=nb.p.slice(0,5).map(p=>p[0]).join(' / ');
     const prompt=l==='en'?'Let\'s practice spoken English for 20 minutes. Topic: '+theme+'. Ask me one short question at a time and wait for my answer. Use simple, natural English. After each answer, show me a corrected, more natural version of what I said in one line, then ask the next question. Try to make me use these phrases: '+sample+'.':'Lass uns 5 Minuten Deutsch üben. Ich bin Anfänger (A1). Stell mir eine sehr einfache Frage nach der anderen. Korrigiere meine Antwort kurz und erkläre die Korrektur auf Portugiesisch. Benutze diese Sätze: '+sample+'.';
@@ -206,6 +219,7 @@ function body(l,d,s){
   case 'input':return '<p class="mute">Escolha um vídeo curto do seu mundo (arquitetura, design de interiores, tour de casas, entrevistas de emprego) no YouTube. Ligue a legenda <b>em inglês</b>. Assista uma vez inteiro; depois volte em 2 trechos e repita as falas junto com a pessoa.</p><div class="how">Busca sugerida no YouTube: <b>"house tour architect"</b>, <b>"interior designer day in the life"</b>, <b>"job interview english"</b>.</div>';
   case 'video':return '<p class="mute">Nicos Weg é o curso gratuito da DW (Deutsche Welle) em vídeo, com exercícios e explicação em português. Faça 1 episódio por dia, na ordem, começando no A1.</p><a class="btn p" href="https://learngerman.dw.com/pt-br/overview" target="_blank" rel="noopener">Abrir DW Learn German</a><p class="mute">No site, escolha "Nicos Weg" → A1.</p>';
   }return ''}
+const HELP={listen:'escutar e repetir',note:'',new:'',rev:'',recall:'',talk:'',input:'',video:''};
 
 /* ---------- telas ---------- */
 function refreshHead(l,d){const st=steps(l,d);const n=st.filter(s=>isDone(l,d,s.id)).length;const h=document.getElementById('dayhead');if(h)h.innerHTML=headHTML(l,d);st.forEach(s=>{const c=document.querySelector('[data-chk="'+s.id+'"]');if(c){c.classList.toggle('on',isDone(l,d,s.id));c.textContent=isDone(l,d,s.id)?'✓':''}})}
@@ -245,7 +259,7 @@ function bindAjustes(){const l=S.lang,$=id=>document.getElementById(id);
   $('voice').onchange=e=>{S.voice[l]=e.target.value;save();toast('Voz salva')};
   $('rep').onchange=e=>{S.repeat=+e.target.value;save()};
   $('pd').onchange=e=>{const v=Math.max(5,Math.min(200,+e.target.value||34));S.perDay[l]=v;save();render();toast('Ritmo salvo')};
-  $('cd').onchange=e=>{const v=Math.max(1,+e.target.value||1);S.start[l]=new Date((dnum(todayStr())-(v-1))*864e5).toISOString().slice(0,10);delete S.view[l];save();render();toast('Agora é o dia '+v)};
+  $('cd').onchange=e=>{const v=Math.max(1,+e.target.value||1);S.start[l]=new Date(Date.now()-(v-1)*864e5).toISOString().slice(0,10);const t=todayStr();S.start[l]=(()=>{const n=dnum(t)-(v-1);const dt=new Date(n*864e5);return dt.toISOString().slice(0,10)})();delete S.view[l];save();render();toast('Agora é o dia '+v)};
   $('bk').onclick=()=>copy(JSON.stringify(S));
   $('rs').onclick=()=>{try{const o=JSON.parse($('bkt').value);if(!o.srs||!o.done)throw 0;S=o;save();render();toast('Progresso restaurado')}catch(e){toast('Backup inválido')}};
 }
@@ -258,9 +272,9 @@ document.addEventListener('click',e=>{
   if(t.classList.contains('stephead')){const id=t.parentElement.dataset.step;stop();sess=null;openStep=openStep===id?null:id;render();const el=document.querySelector('[data-step="'+id+'"]');if(el&&openStep)el.scrollIntoView({block:'start',behavior:'smooth'});return}
   if(t.dataset.day){stop();const nd=Math.max(1,d+ +t.dataset.day);S.view[l]=nd;if(nd===curDay(l))delete S.view[l];openStep=null;save();render();return}
   if(t.dataset.go){S.view[l]=+t.dataset.go;if(+t.dataset.go===curDay(l))delete S.view[l];S.tab='hoje';openStep=null;save();render();window.scrollTo(0,0);return}
-  if(t.dataset.say!==undefined){stop();say(t.dataset.say,l);return}
+  if(t.dataset.say!==undefined){stop();unlock();say(t.dataset.say,l);return}
   if(t.dataset.rate){S.rate=+t.dataset.rate;save();render();toast('Velocidade '+t.dataset.rate.replace('.',','));return}
-  if(t.dataset.play){const nb=notebook(l,d).p.map(p=>p[0]);playList(nb,l,'pl-listen');return}
+  if(t.dataset.play){unlock();const nb=notebook(l,d).p.map(p=>p[0]);playList(nb,l,'pl-listen');return}
   if(t.dataset.stop!==undefined){stop();return}
   if(t.dataset.sess){startSession(l,t.dataset.sess,d);return}
   if(t.dataset.copy){copy(t.dataset.copy);return}
